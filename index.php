@@ -16,12 +16,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
     $phone = trim($_POST['phone']);
     $training_id = (int)$_POST['training_id'];
 
-    if (!empty($name) && !empty($phone)) {
-        $stmt = $pdo->prepare("INSERT INTO registrations (training_id, name, phone) VALUES (?, ?, ?)");
-        $stmt->execute([$training_id, $name, $phone]);
-        $success_message = "Вы успешно записаны!";
-    } else {
+    $error_message = '';
+    $success_message = '';
+
+    if (empty($name)) {
         $error_message = "Заполните все поля";
+    } elseif (empty($phone)) {
+        $error_message = "Заполните все поля";
+    } else {
+        // Простая валидация телефона: убираем всё кроме цифр
+        $clean_phone = preg_replace('/[^0-9]/', '', $phone);
+
+        // Должен быть 10 или 11 цифр, и начинаться с 7 или 8
+        if (strlen($clean_phone) == 11 && ($clean_phone[0] == '7' || $clean_phone[0] == '8')) {
+            // Всё ок — приводим к формату +7...
+            if ($clean_phone[0] == '8') {
+                $clean_phone = '7' . substr($clean_phone, 1);
+            }
+            $phone_for_db = '+' . $clean_phone;
+
+            $stmt = $pdo->prepare("INSERT INTO registrations (training_id, name, phone) VALUES (?, ?, ?)");
+            $stmt->execute([$training_id, $name, $phone_for_db]);
+            $success_message = "Вы успешно записаны!";
+        } elseif (strlen($clean_phone) == 10) {
+            // Если ввели без кода страны — считаем, что российский
+            $phone_for_db = '+7' . $clean_phone;
+
+            $stmt = $pdo->prepare("INSERT INTO registrations (training_id, name, phone) VALUES (?, ?, ?)");
+            $stmt->execute([$training_id, $name, $phone_for_db]);
+            $success_message = "Вы успешно записаны!";
+        } else {
+            $error_message = "Неверный формат телефона. Пример: +79991234567 или 89991234567";
+        }
     }
 }
 ?>
@@ -122,7 +148,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
 </head>
 <body>
 
-    <!-- Навигация (только логотип) -->
+    <!-- Навигация -->
     <nav class="navbar navbar-expand-lg navbar-custom fixed-top">
         <div class="container">
             <a class="navbar-brand fw-bold fs-4" href="#">
@@ -143,7 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
         </div>
     </section>
 
-    <!-- Вкладки (остаются в центре) -->
+    <!-- Вкладки -->
     <div class="container mt-5 pt-5">
         <ul class="nav nav-tabs justify-content-center mb-5" id="myTab" role="tablist">
             <li class="nav-item" role="presentation">
@@ -179,23 +205,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
                     ];
 
                     foreach ($sections as $section_name) {
-                        $img = $images[$section_name] ?? 'https://images.unsplash.com/photo-1575361205843-2cce8d3745ec?w=800&q=80';
-
-                        $sched_stmt = $pdo->prepare("SELECT id, day, time, coach FROM trainings WHERE name = ? ORDER BY FIELD(day, 'Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье')");
-                        $sched_stmt->execute([$section_name]);
-                        $schedule = $sched_stmt->fetchAll();
+                        $img = $images[$section_name] ?? 'https://via.placeholder.com/800x600?text=Секция';
+                        $stmt = $pdo->prepare("SELECT * FROM trainings WHERE name = ? ORDER BY day, time");
+                        $stmt->execute([$section_name]);
+                        $trainings = $stmt->fetchAll();
                     ?>
                     <div class="col-md-6 col-lg-4">
                         <div class="card section-card h-100">
                             <img src="<?= $img ?>" class="card-img-top section-img" alt="<?= htmlspecialchars($section_name) ?>">
-                            <div class="card-body d-flex flex-column p-4">
-                                <h5 class="card-title text-center fw-bold fs-3 mb-4 text-primary">
-                                    <?= htmlspecialchars($section_name) ?>
-                                </h5>
-
-                                <strong class="text-muted mb-3 text-center">Расписание тренировок:</strong>
-                                <ul class="schedule-list flex-grow-1">
-                                    <?php foreach ($schedule as $train): 
+                            <div class="card-body d-flex flex-column">
+                                <h3 class="card-title text-primary fw-bold"><?= htmlspecialchars($section_name) ?></h3>
+                                <ul class="schedule-list mt-auto">
+                                    <?php foreach ($trainings as $train) {
                                         $time = date('H:i', strtotime($train['time']));
                                         $coach = $train['coach'] ? 'Тренер: ' . htmlspecialchars($train['coach']) : '';
                                     ?>
@@ -209,7 +230,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
                                             Записаться
                                         </button>
                                     </li>
-                                    <?php endforeach; ?>
+                                    <?php } ?>
                                 </ul>
                             </div>
                         </div>
@@ -277,11 +298,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
                     <h5 class="modal-title fs-3 fw-bold">Запись на тренировку</h5>
                 </div>
                 <div class="modal-body p-5">
-                    <?php if (isset($success_message)): ?>
+                    <?php if (!empty($success_message)): ?>
                         <div class="alert alert-success text-center fs-5"><?= $success_message ?></div>
                     <?php endif; ?>
-                    <?php if (isset($error_message)): ?>
-                        <div class="alert alert-danger text-center"><?= $error_message ?></div>
+                    <?php if (!empty($error_message)): ?>
+                        <div class="alert alert-danger text-center fs-5"><?= $error_message ?></div>
                     <?php endif; ?>
 
                     <form method="POST">
@@ -292,11 +313,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['training_id'])) {
                         </div>
                         <div class="mb-4">
                             <label class="form-label fw-bold">Ваше имя</label>
-                            <input type="text" name="name" class="form-control form-control-lg" required>
+                            <input type="text" name="name" class="form-control form-control-lg" value="<?= htmlspecialchars($name ?? '') ?>" required>
                         </div>
                         <div class="mb-4">
                             <label class="form-label fw-bold">Телефон</label>
-                            <input type="text" name="phone" class="form-control form-control-lg" placeholder="+7 (999) 123-45-67" required>
+                            <input type="text" name="phone" class="form-control form-control-lg" placeholder="+7 (999) 123-45-67" value="<?= htmlspecialchars($phone ?? '') ?>" required>
                         </div>
                         <button type="submit" class="btn btn-primary btn-lg w-100 shadow">
                             Отправить заявку
